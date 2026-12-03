@@ -14,9 +14,9 @@ export default async function Home() {
     people = await loadPeople();
   } catch (error) {
     return (
-      <main className="mx-auto max-w-md p-6">
-        <h1 className="mb-2 text-lg font-semibold">Could not load the family tree</h1>
-        <p className="text-slate-600">{error instanceof Error ? error.message : "Unknown error."}</p>
+      <main className="mx-auto my-12 max-w-md rounded-2xl border border-[#E4DCCF] bg-[#FFFDF9] p-6 shadow-sm">
+        <h1 className="font-display mb-2 text-lg font-semibold text-[#1F1A17]">Could not load the family tree</h1>
+        <p className="text-sm text-[#6B5E52]">{error instanceof Error ? error.message : "Unknown error."}</p>
       </main>
     );
   }

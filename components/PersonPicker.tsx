@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Person } from "@/lib/types";
+import { genderStyle, uiClasses } from "./person-style";
 
 export const personLabel = (p: Person) =>
   `${p.name}${p.nickname ? ` "${p.nickname}"` : ""}${p.birthYear !== undefined ? ` (${p.birthYear})` : ""}`;
@@ -19,7 +20,7 @@ interface Props {
 }
 
 /** Searchable dropdown of people, filtered by name. Works with touch and keyboard. */
-export default function PersonPicker({ label, options, value, onChange, placeholder = "Search by name" }: Props) {
+export default function PersonPicker({ label, options, value, onChange, placeholder = "Search by name or nickname" }: Props) {
   const inputId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -53,38 +54,46 @@ export default function PersonPicker({ label, options, value, onChange, placehol
 
   return (
     <div ref={rootRef} className="relative">
-      <label htmlFor={inputId} className="mb-1 block text-sm font-medium text-slate-700">
+      <label htmlFor={inputId} className="mb-1.5 block text-sm font-medium text-[#4A4036]">
         {label}
       </label>
       <div className="flex gap-2">
-        <input
-          ref={inputRef}
-          id={inputId}
-          type="text"
-          autoComplete="off"
-          className="w-full rounded-md border border-slate-300 px-3 py-2 text-base"
-          placeholder={placeholder}
-          value={open ? query : selected ? personLabel(selected) : ""}
-          onFocus={() => {
-            setQuery("");
-            setOpen(true);
-          }}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setOpen(false);
-            if (e.key === "Enter") {
-              e.preventDefault();
-              if (open && matches[0]) choose(matches[0].id);
-            }
-          }}
-        />
+        <div className="relative flex-1">
+          {selected && !open && (
+            <span
+              aria-hidden
+              className={`pointer-events-none absolute left-3.5 top-1/2 h-2.5 w-2.5 -translate-y-1/2 rounded-full ${genderStyle[selected.gender].dot}`}
+            />
+          )}
+          <input
+            ref={inputRef}
+            id={inputId}
+            type="text"
+            autoComplete="off"
+            className={`${uiClasses.input} ${selected && !open ? "pl-8" : ""}`}
+            placeholder={placeholder}
+            value={open ? query : selected ? personLabel(selected) : ""}
+            onFocus={() => {
+              setQuery("");
+              setOpen(true);
+            }}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setOpen(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setOpen(false);
+              if (e.key === "Enter") {
+                e.preventDefault();
+                if (open && matches[0]) choose(matches[0].id);
+              }
+            }}
+          />
+        </div>
         {selected && (
           <button
             type="button"
-            className="shrink-0 rounded-md border border-slate-300 px-3 text-sm text-slate-600 hover:bg-slate-100"
+            className="min-h-11 shrink-0 rounded-xl border border-[#DED4C4] bg-[#FFFDF9] px-3.5 text-sm font-medium text-[#5C5045] hover:bg-[#F3EDE2]"
             onClick={() => onChange(undefined)}
             aria-label={`Clear ${label.toLowerCase()}`}
           >
@@ -93,19 +102,20 @@ export default function PersonPicker({ label, options, value, onChange, placehol
         )}
       </div>
       {open && (
-        <ul className="absolute z-20 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg">
+        <ul className="absolute z-20 mt-1.5 max-h-60 w-full overflow-y-auto rounded-xl border border-[#E4DCCF] bg-[#FFFDF9] py-1 shadow-[0_12px_28px_-8px_rgba(31,26,23,0.18)]">
           {matches.map((p) => (
             <li key={p.id}>
               <button
                 type="button"
-                className="w-full px-3 py-2 text-left text-base hover:bg-slate-100"
+                className="flex min-h-11 w-full items-center gap-2.5 px-3.5 py-2 text-left text-base text-[#1F1A17] hover:bg-[#F3EDE2]"
                 onClick={() => choose(p.id)}
               >
-                {personLabel(p)}
+                <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-full ${genderStyle[p.gender].dot}`} />
+                <span className="min-w-0 flex-1 truncate">{personLabel(p)}</span>
               </button>
             </li>
           ))}
-          {matches.length === 0 && <li className="px-3 py-2 text-sm text-slate-500">No matches</li>}
+          {matches.length === 0 && <li className="px-3.5 py-3 text-sm text-[#6B5E52]">No matching family members</li>}
         </ul>
       )}
     </div>

@@ -1,15 +1,18 @@
 // Turns the people list into React Flow nodes and edges laid out top-down with dagre.
-// Spouses are grouped into one dagre node so they always sit side by side, and
-// brothers and sisters are kept in birth order, eldest on the left.
+// Spouses are grouped into one dagre node so they always sit side by side, brothers and
+// sisters are kept in birth order (eldest on the left), and parent-child bus lanes are
+// interval-colored to avoid overlapping horizontal tracks and crossing ambiguity.
 import dagre from "@dagrejs/dagre";
-import type { BuiltInEdge, Node } from "@xyflow/react";
+import type { Edge, Node } from "@xyflow/react";
+import { assignBusLanes, buildRoutedPaths, type RoutableEdge } from "./edge-routing";
+import type { HeadBridge } from "./heads-view";
 import { buildIndex, byBirthYear, isFamilyHead } from "./tree";
 import type { Person } from "./types";
 
-export const NODE_WIDTH = 168;
-export const NODE_HEIGHT = 56;
-const SPOUSE_GAP = 32;
-const EDGE_STYLE = { stroke: "#94a3b8", strokeWidth: 1.5 };
+export const NODE_WIDTH = 192;
+export const NODE_HEIGHT = 68;
+const SPOUSE_GAP = 34;
+const EDGE_STYLE = { stroke: "#C4B8A5", strokeWidth: 1.75 };
 
 export type NodeState = "normal" | "highlight" | "dim";
 export type PersonNode = Node<
@@ -17,16 +20,39 @@ export type PersonNode = Node<
     person: Person;
     isHead: boolean;
     state?: NodeState;
+    /** 0-based order when part of a traced relationship path. */
+    pathIndex?: number;
+    pathTotal?: number;
     /** Set on someone who married in and whose own family can be shown or folded away. */
     inLaws?: { count: number; open: boolean };
+    /** Set in Heads-only mode for expanding/collapsing a head's immediate family. */
+    headToggle?: { hiddenCount: number; expanded: boolean };
   },
   "person"
 >;
-export type UnionNode = Node<Record<string, never>, "union">;
+export type UnionNode = Node<{ highlighted?: boolean }, "union">;
+
+export interface HeritageEdgeData extends Record<string, unknown> {
+  d: string;
+  reverseD: string;
+  hasBridge?: boolean;
+  /** True when the edge is part of an active highlight or relationship path. */
+  highlighted?: boolean;
+  /** True when unrelated edges should dim. */
+  dim?: boolean;
+  /** Hop order (0..N-1) along a relationship path for sequential pulse animation. */
+  hop?: number;
+  /** True when the relationship path traverses this edge from target -> source. */
+  reverse?: boolean;
+  /** True when tracing a directed relationship path (enables traveling pulse bead). */
+  directed?: boolean;
+}
+
+export type HeritageEdge = Edge<HeritageEdgeData, "heritage">;
 
 export interface TreeLayout {
   nodes: Array<PersonNode | UnionNode>;
-  edges: BuiltInEdge[];
+  edges: HeritageEdge[];
   /** Edge ids that draw the link between two people, keyed by pairKey. */
   linkEdges: Map<string, string[]>;
 }
@@ -133,7 +159,12 @@ function siblingConstraints(
   return constraints;
 }
 
-export function layoutTree(people: Person[]): TreeLayout {
+export interface LayoutOptions {
+  bridges?: HeadBridge[];
+  compact?: boolean;
+}
+
+export function layoutTree(people: Person[], options?: LayoutOptions): TreeLayout {
   const index = buildIndex(people);
   const { byId } = index;
   const spouses = new Map<string, Set<string>>();
@@ -153,7 +184,13 @@ export function layoutTree(people: Person[]): TreeLayout {
   groups.forEach((ids, i) => ids.forEach((id) => groupOf.set(id, i)));
 
   const graph = new dagre.graphlib.Graph();
-  graph.setGraph({ rankdir: "TB", nodesep: 48, ranksep: 100, marginx: 24, marginy: 24 });
+  graph.setGraph({
+    rankdir: "TB",
+    nodesep: options?.compact ? 26 : 48,
+    ranksep: options?.compact ? 84 : 116,
+    marginx: 24,
+    marginy: 24,
+  });
   graph.setDefaultEdgeLabel(() => ({}));
   groups.forEach((ids, i) => {
     graph.setNode(`g${i}`, { width: ids.length * NODE_WIDTH + (ids.length - 1) * SPOUSE_GAP, height: NODE_HEIGHT });
@@ -164,6 +201,12 @@ export function layoutTree(people: Person[]): TreeLayout {
       const to = groupOf.get(p.id)!;
       if (from !== to) graph.setEdge(`g${from}`, `g${to}`);
     }
+  }
+  for (const b of options?.bridges ?? []) {
+    if (!byId.has(b.parentId) || !byId.has(b.childId)) continue;
+    const from = groupOf.get(b.parentId)!;
+    const to = groupOf.get(b.childId)!;
+    if (from !== to) graph.setEdge(`g${from}`, `g${to}`);
   }
   dagre.layout(graph, { constraints: siblingConstraints(people, groups, groupOf, parentsOf) });
 
@@ -185,73 +228,244 @@ export function layoutTree(people: Person[]): TreeLayout {
     });
   });
 
-  const edges: BuiltInEdge[] = [];
   const linkEdges = new Map<string, string[]>();
-  const unions = new Map<string, { id: string; left: string; stepPosition: number }>();
+  const unions = new Map<string, { id: string; left: string; pos: { x: number; y: number } }>();
+  const edgeSpecs: Array<{
+    id: string;
+    source: string;
+    sourceHandle: string;
+    target: string;
+    targetHandle: string;
+    dashed?: boolean;
+    routable: RoutableEdge;
+  }> = [];
 
   // Spouse lines. Neighbours get a small "union" point in the gap that their children hang from.
   for (const ids of groups) {
-    const unionCount = ids.length - 1;
+    let arcIndex = 0;
     ids.forEach((a, j) => {
       for (const b of spouses.get(a) ?? []) {
         const k = ids.indexOf(b);
         if (k <= j) continue;
+        const pa = position.get(a)!;
+        const pb = position.get(b)!;
         if (k === j + 1) {
           const u = `u:${a}:${b}`;
-          const pa = position.get(a)!;
+          const uPos = { x: pa.x + NODE_WIDTH + SPOUSE_GAP / 2 - 1, y: pa.y + NODE_HEIGHT / 2 - 1 };
           nodes.push({
             id: u,
             type: "union",
-            position: { x: pa.x + NODE_WIDTH + SPOUSE_GAP / 2 - 1, y: pa.y + NODE_HEIGHT / 2 - 1 },
+            position: uPos,
             data: {},
             width: 2,
             height: 2,
             selectable: false,
             focusable: false,
           });
-          edges.push({ id: `${u}:a`, source: a, sourceHandle: "r", target: u, targetHandle: "l", type: "straight", style: EDGE_STYLE });
-          edges.push({ id: `${u}:b`, source: u, sourceHandle: "r", target: b, targetHandle: "l", type: "straight", style: EDGE_STYLE });
-          // With several marriages in a row, each couple's child lines bend at a different height.
-          const stepPosition = unionCount > 1 ? 0.3 + (0.4 * j) / (unionCount - 1) : 0.5;
-          unions.set(pairKey(a, b), { id: u, left: a, stepPosition });
+          edgeSpecs.push({
+            id: `${u}:a`,
+            source: a,
+            sourceHandle: "r",
+            target: u,
+            targetHandle: "l",
+            routable: {
+              id: `${u}:a`,
+              groupKey: u,
+              sx: pa.x + NODE_WIDTH,
+              sy: pa.y + NODE_HEIGHT / 2,
+              tx: uPos.x,
+              ty: uPos.y + 1,
+            },
+          });
+          edgeSpecs.push({
+            id: `${u}:b`,
+            source: u,
+            sourceHandle: "r",
+            target: b,
+            targetHandle: "l",
+            routable: {
+              id: `${u}:b`,
+              groupKey: u,
+              sx: uPos.x + 2,
+              sy: uPos.y + 1,
+              tx: pb.x,
+              ty: pb.y + NODE_HEIGHT / 2,
+            },
+          });
+          unions.set(pairKey(a, b), { id: u, left: a, pos: uPos });
           linkEdges.set(pairKey(a, b), [`${u}:a`, `${u}:b`]);
         } else {
-          // Not neighbours (three or more spouses in a group): arc over the top.
+          // Non-adjacent spouses in a 3+ group: arc cleanly above the couple cards.
           const id = `s:${a}:${b}`;
-          edges.push({ id, source: a, sourceHandle: "ts", target: b, targetHandle: "t", type: "smoothstep", style: EDGE_STYLE });
+          const arcY = Math.min(pa.y, pb.y) - 22 - arcIndex * 14;
+          arcIndex += 1;
+          edgeSpecs.push({
+            id,
+            source: a,
+            sourceHandle: "ts",
+            target: b,
+            targetHandle: "t",
+            routable: {
+              id,
+              groupKey: id,
+              sx: pa.x + NODE_WIDTH / 2,
+              sy: pa.y,
+              tx: pb.x + NODE_WIDTH / 2,
+              ty: pb.y,
+              busY: arcY,
+            },
+          });
           linkEdges.set(pairKey(a, b), [id]);
         }
       }
     });
   }
 
-  // Parent to child lines. A child of a couple hangs from the couple's union point.
+  // Group children by their parent source (union or single parent) so each family gets its
+  // own non-overlapping horizontal bus lane inside each generation corridor.
+  interface ChildLink {
+    child: Person;
+    id: string;
+    source: string;
+    sourceHandle: string;
+    groupKey: string;
+    sx: number;
+    sy: number;
+    tx: number;
+    ty: number;
+    parents: string[];
+    unionLeft?: string;
+    dashed?: boolean;
+  }
+
+  const childLinksBySource = new Map<string, ChildLink[]>();
   for (const child of people) {
     const parents = parentsOf(child);
+    if (parents.length === 0) continue;
+    const pc = position.get(child.id)!;
+    const tx = pc.x + NODE_WIDTH / 2;
+    const ty = pc.y;
     const union = parents.length === 2 ? unions.get(pairKey(parents[0], parents[1])) : undefined;
+
     if (union) {
       const id = `c:${child.id}`;
-      edges.push({
+      const list = childLinksBySource.get(union.id) ?? [];
+      list.push({
+        child,
         id,
         source: union.id,
         sourceHandle: "b",
-        target: child.id,
-        targetHandle: "t",
-        type: "smoothstep",
-        pathOptions: { stepPosition: union.stepPosition },
-        style: EDGE_STYLE,
+        groupKey: union.id,
+        sx: union.pos.x + 1,
+        sy: union.pos.y + 2,
+        tx,
+        ty,
+        parents,
+        unionLeft: union.left,
       });
+      childLinksBySource.set(union.id, list);
       for (const parentId of parents) {
         linkEdges.set(pairKey(parentId, child.id), [`${union.id}:${parentId === union.left ? "a" : "b"}`, id]);
       }
     } else {
       for (const parentId of parents) {
+        const pp = position.get(parentId)!;
         const id = `p:${parentId}:${child.id}`;
-        edges.push({ id, source: parentId, sourceHandle: "b", target: child.id, targetHandle: "t", type: "smoothstep", style: EDGE_STYLE });
+        const list = childLinksBySource.get(parentId) ?? [];
+        list.push({
+          child,
+          id,
+          source: parentId,
+          sourceHandle: "b",
+          groupKey: `p:${parentId}`,
+          sx: pp.x + NODE_WIDTH / 2,
+          sy: pp.y + NODE_HEIGHT,
+          tx,
+          ty,
+          parents,
+        });
+        childLinksBySource.set(parentId, list);
         linkEdges.set(pairKey(parentId, child.id), [id]);
       }
     }
   }
+
+  for (const b of options?.bridges ?? []) {
+    const parent = byId.get(b.parentId);
+    const child = byId.get(b.childId);
+    if (!parent || !child) continue;
+    const pp = position.get(parent.id)!;
+    const pc = position.get(child.id)!;
+    const id = `b:${parent.id}:${child.id}`;
+    const list = childLinksBySource.get(parent.id) ?? [];
+    list.push({
+      child,
+      id,
+      source: parent.id,
+      sourceHandle: "b",
+      groupKey: `p:${parent.id}`,
+      sx: pp.x + NODE_WIDTH / 2,
+      sy: pp.y + NODE_HEIGHT,
+      tx: pc.x + NODE_WIDTH / 2,
+      ty: pc.y,
+      parents: [parent.id],
+      dashed: true,
+    });
+    childLinksBySource.set(parent.id, list);
+    linkEdges.set(pairKey(parent.id, child.id), [id]);
+  }
+
+  const laneInputs = [...childLinksBySource.entries()].map(([sourceId, links]) => {
+    const sx = links[0].sx;
+    const sy = links[0].sy;
+    const targetY = Math.min(...links.map((l) => l.ty));
+    const xs = [sx, ...links.map((l) => l.tx)];
+    return { id: sourceId, sourceY: sy, targetY, minX: Math.min(...xs), maxX: Math.max(...xs) };
+  });
+  const busLanes = assignBusLanes(laneInputs);
+
+  for (const [sourceId, links] of childLinksBySource) {
+    const stepPosition = busLanes.get(sourceId) ?? 0.5;
+    for (const l of links) {
+      const busY = l.sy + (l.ty - l.sy) * stepPosition;
+      edgeSpecs.push({
+        id: l.id,
+        source: l.source,
+        sourceHandle: l.sourceHandle,
+        target: l.child.id,
+        targetHandle: "t",
+        dashed: l.dashed,
+        routable: {
+          id: l.id,
+          groupKey: l.groupKey,
+          sx: l.sx,
+          sy: l.sy,
+          tx: l.tx,
+          ty: l.ty,
+          busY,
+        },
+      });
+    }
+  }
+
+  const routed = buildRoutedPaths(edgeSpecs.map((e) => e.routable));
+  const edges: HeritageEdge[] = edgeSpecs.map((spec) => {
+    const paths = routed.get(spec.id)!;
+    return {
+      id: spec.id,
+      source: spec.source,
+      sourceHandle: spec.sourceHandle,
+      target: spec.target,
+      targetHandle: spec.targetHandle,
+      type: "heritage",
+      style: spec.dashed ? { stroke: "#B5A692", strokeWidth: 1.5, strokeDasharray: "5 5" } : EDGE_STYLE,
+      data: {
+        d: paths.d,
+        reverseD: paths.reverseD,
+        hasBridge: paths.hasBridge,
+      },
+    };
+  });
 
   return { nodes, edges, linkEdges };
 }

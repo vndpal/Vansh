@@ -1,7 +1,114 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--font-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: var(--font-display), Georgia, Cambria, "Times New Roman", Times, serif;
+}
+
+:root {
+  --vansh-bg: #faf7f2;
+  --vansh-surface: #fffdf9;
+  --vansh-linen: #f3ede2;
+  --vansh-border: #e4dccf;
+  --vansh-ink: #1f1a17;
+  --vansh-muted: #6b5e52;
+  --vansh-terracotta: #8c3b2b;
+  --vansh-terracotta-hover: #732e20;
+}
+
 body {
-  background: #f8fafc;
-  color: #0f172a;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--vansh-bg);
+  color: var(--vansh-ink);
+  font-family: var(--font-sans);
+}
+
+.font-display {
+  font-family: var(--font-display), Georgia, serif;
+}
+
+/* Warm Heritage styling for React Flow controls & minimap */
+.react-flow__controls {
+  border: 1px solid #e4dccf !important;
+  border-radius: 0.75rem !important;
+  overflow: hidden;
+  box-shadow: 0 4px 14px -4px rgb(31 26 23 / 0.1) !important;
+}
+
+.react-flow__controls-button {
+  background: #fffdf9 !important;
+  border-bottom: 1px solid #efe8dc !important;
+  color: #4a4036 !important;
+  width: 34px !important;
+  height: 34px !important;
+}
+
+.react-flow__controls-button:hover {
+  background: #f3ede2 !important;
+}
+
+.react-flow__controls-button:last-child {
+  border-bottom: none !important;
+}
+
+.react-flow__minimap {
+  background: #fffdf9 !important;
+  border: 1px solid #e4dccf !important;
+  border-radius: 0.75rem !important;
+  overflow: hidden;
+  box-shadow: 0 4px 14px -4px rgb(31 26 23 / 0.1) !important;
+}
+
+.react-flow__attribution {
+  display: none;
+}
+
+@keyframes vansh-edge-draw {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes vansh-edge-flow {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes vansh-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.vansh-edge-draw {
+  animation: vansh-edge-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vansh-edge-flow {
+  animation: vansh-edge-flow 900ms linear infinite;
+}
+
+.vansh-card-enter {
+  animation: vansh-card-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vansh-edge-draw,
+  .vansh-edge-flow,
+  .vansh-card-enter {
+    animation: none;
+  }
 }
